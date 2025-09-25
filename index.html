@@ -70,6 +70,7 @@
 			transform: scaleX(-1);
 			/* mirror for selfie */
 			background: #11161c;
+			z-index: 0;
 		}
 
 		canvas {
@@ -78,6 +79,9 @@
 			width: 100%;
 			height: 100%;
 			pointer-events: none;
+			transform: scaleX(-1);
+			/* mirror overlay to match video */
+			z-index: 1;
 		}
 
 		.hud {
@@ -309,12 +313,12 @@
 		}
 
 		function mapLandmarkToCanvas(point, dims) {
-			// face-api landmarks are already in image pixel space corresponding to input; we scale to canvas size
-			// We'll map by proportional scaling between video element rendered size and its intrinsic video size
+			// Map intrinsic video coordinates to canvas when the video is rendered with object-fit: cover
 			const { videoWidth, videoHeight, cssWidth, cssHeight } = dims;
-			const sx = cssWidth / videoWidth;
-			const sy = cssHeight / videoHeight;
-			return { x: point.x * sx, y: point.y * sy };
+			const scale = Math.max(cssWidth / videoWidth, cssHeight / videoHeight);
+			const offsetX = (cssWidth - videoWidth * scale) / 2;
+			const offsetY = (cssHeight - videoHeight * scale) / 2;
+			return { x: offsetX + point.x * scale, y: offsetY + point.y * scale };
 		}
 
 		async function detectAndDraw() {
@@ -327,11 +331,11 @@
 			}
 
 			const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 256, scoreThreshold: 0.5 });
-			const result = await faceapi
+			const detection = await faceapi
 				.detectSingleFace(video, options)
 				.withFaceLandmarks();
 
-			if (!result) {
+			if (!detection) {
 				diameterEl.textContent = '—';
 				setStatus('No face detected');
 				animId = requestAnimationFrame(detectAndDraw);
@@ -339,15 +343,17 @@
 			}
 
 			setStatus('Face detected');
-			const lm = result.landmarks;
+			const resized = faceapi.resizeResults(detection, { width: dims.cssWidth, height: dims.cssHeight });
+			const lm = resized.landmarks;
 			const leftBrowOuter = lm.getLeftEyeBrow()[0]; // 17
 			const rightBrowOuter = lm.getRightEyeBrow()[4]; // 26
 			const mouth = lm.getMouth(); // 20 points; index 9 corresponds to landmark 57 (outer bottom center)
 			const lowerLipBottom = mouth[9];
 
-			const a = mapLandmarkToCanvas(leftBrowOuter, dims);
-			const b = mapLandmarkToCanvas(rightBrowOuter, dims);
-			const c = mapLandmarkToCanvas(lowerLipBottom, dims);
+			// Already resized to canvas space; no mapping needed here
+			const a = leftBrowOuter;
+			const b = rightBrowOuter;
+			const c = lowerLipBottom;
 
 			const circle = computeCircumcircle(a, b, c);
 			if (circle) {
@@ -370,17 +376,18 @@
 			while (values.length < samples && performance.now() - start < timeoutMs) {
 				const dims = resizeCanvasToVideo();
 				const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 256, scoreThreshold: 0.5 });
-				const result = await faceapi
+				const detection = await faceapi
 					.detectSingleFace(video, options)
 					.withFaceLandmarks();
-				if (result) {
-					const lm = result.landmarks;
+				if (detection) {
+					const resized = faceapi.resizeResults(detection, { width: dims.cssWidth, height: dims.cssHeight });
+					const lm = resized.landmarks;
 					const leftBrowOuter = lm.getLeftEyeBrow()[0];
 					const rightBrowOuter = lm.getRightEyeBrow()[4];
 					const lowerLipBottom = lm.getMouth()[9];
-					const a = mapLandmarkToCanvas(leftBrowOuter, dims);
-					const b = mapLandmarkToCanvas(rightBrowOuter, dims);
-					const c = mapLandmarkToCanvas(lowerLipBottom, dims);
+					const a = leftBrowOuter;
+					const b = rightBrowOuter;
+					const c = lowerLipBottom;
 					const circle = computeCircumcircle(a, b, c);
 					if (circle) values.push(circle.radius * 2);
 				}
