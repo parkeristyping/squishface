@@ -79,8 +79,6 @@
 			width: 100%;
 			height: 100%;
 			pointer-events: none;
-			transform: scaleX(-1);
-			/* mirror overlay to match video */
 			z-index: 1;
 		}
 
@@ -249,10 +247,12 @@
 			const width = video.videoWidth || rect.width;
 			const height = video.videoHeight || rect.height;
 			const ratio = rect.width / (rect.height || 1);
-			// Maintain the element's aspect ratio; canvas matches element size in CSS pixels
+			// Draw in CSS pixel space to avoid transform mismatches
 			canvas.width = rect.width;
 			canvas.height = rect.height;
-			return { cssWidth: rect.width, cssHeight: rect.height, videoWidth: width, videoHeight: height, ratio };
+			canvas.style.width = rect.width + 'px';
+			canvas.style.height = rect.height + 'px';
+			return { cssWidth: rect.width, cssHeight: rect.height, videoWidth: width, videoHeight: height, ratio, dpr: 1 };
 		}
 
 		async function enableCamera() {
@@ -281,8 +281,8 @@
 		}
 
 		function mirrorX(x, width) {
-			// Canvas overlays mirrored video; we draw in mirrored space already
-			return x;
+			// Mirror x to match the mirrored <video> while keeping canvas unmirrored
+			return width - x;
 		}
 
 		function drawPoint(p, color) {
@@ -292,11 +292,18 @@
 			ctx.fill();
 		}
 
+		function drawSmallPoint(p, color) {
+			ctx.beginPath();
+			ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+			ctx.fillStyle = color;
+			ctx.fill();
+		}
+
 		function drawCircle(center, radius, color) {
 			ctx.beginPath();
 			ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
 			ctx.strokeStyle = color;
-			ctx.lineWidth = 2;
+			ctx.lineWidth = 4;
 			ctx.stroke();
 		}
 
@@ -323,7 +330,21 @@
 
 		async function detectAndDraw() {
 			const dims = resizeCanvasToVideo();
+			ctx.setTransform(1, 0, 0, 1, 0, 0);
 			ctx.clearRect(0, 0, canvas.width, canvas.height);
+			// Debug border to prove overlay visibility
+			ctx.save();
+			ctx.strokeStyle = 'rgba(0,255,0,0.5)';
+			ctx.lineWidth = 3;
+			ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+			ctx.restore();
+
+			// Fixed center debug circle
+			ctx.beginPath();
+			ctx.arc(dims.cssWidth / 2, dims.cssHeight / 2, 20, 0, Math.PI * 2);
+			ctx.strokeStyle = 'rgba(255,0,0,0.6)';
+			ctx.lineWidth = 3;
+			ctx.stroke();
 
 			if (!video.videoWidth || !video.videoHeight) {
 				animId = requestAnimationFrame(detectAndDraw);
@@ -343,29 +364,101 @@
 			}
 
 			setStatus('Face detected');
-			const resized = faceapi.resizeResults(detection, { width: dims.cssWidth, height: dims.cssHeight });
-			const lm = resized.landmarks;
+			// Draw library-provided overlays (unmirrored). Should be visible somewhere if coords correct
+			try {
+				const resized = faceapi.resizeResults(detection, { width: dims.cssWidth, height: dims.cssHeight });
+				faceapi.draw.drawDetections(canvas, resized);
+				faceapi.draw.drawFaceLandmarks(canvas, resized);
+			} catch (_) { }
+
+			const lm = detection.landmarks;
 			const leftBrowOuter = lm.getLeftEyeBrow()[0]; // 17
 			const rightBrowOuter = lm.getRightEyeBrow()[4]; // 26
 			const mouth = lm.getMouth(); // 20 points; index 9 corresponds to landmark 57 (outer bottom center)
 			const lowerLipBottom = mouth[9];
 
-			// Already resized to canvas space; no mapping needed here
-			const a = leftBrowOuter;
-			const b = rightBrowOuter;
-			const c = lowerLipBottom;
+			// Map from intrinsic video space to canvas, then mirror X to match the mirrored video
+			const a0 = mapLandmarkToCanvas(leftBrowOuter, dims);
+			const b0 = mapLandmarkToCanvas(rightBrowOuter, dims);
+			const c0 = mapLandmarkToCanvas(lowerLipBottom, dims);
+			const a = { x: mirrorX(a0.x, canvas.width), y: a0.y };
+			const b = { x: mirrorX(b0.x, canvas.width), y: b0.y };
+			const c = { x: mirrorX(c0.x, canvas.width), y: c0.y };
 
-			const circle = computeCircumcircle(a, b, c);
-			if (circle) {
-				drawCircle(circle.center, circle.radius, '#28e1ff');
-				drawPoint(a, '#00d1ff');
-				drawPoint(b, '#00d1ff');
-				drawPoint(c, '#ff3b3b');
-				drawPoint(circle.center, '#ffd000');
-				diameterEl.textContent = (circle.radius * 2).toFixed(1);
-			} else {
-				diameterEl.textContent = '—';
+			// Draw debug points for visibility
+			drawPoint(a, '#7eff7e');
+			drawPoint(b, '#7eff7e');
+			drawPoint(c, '#7eff7e');
+
+			// Random dot each detection to validate drawing inside this branch
+			drawPoint({ x: Math.random() * canvas.width, y: Math.random() * canvas.height }, 'rgba(255,255,255,0.4)');
+
+			// Draw detection bounding box (mapped + mirrored)
+			const box = detection.detection.box; // x,y,w,h in video pixels
+			const tl0 = mapLandmarkToCanvas({ x: box.x, y: box.y }, dims);
+			const br0 = mapLandmarkToCanvas({ x: box.x + box.width, y: box.height + box.y }, dims);
+			const tl = { x: mirrorX(tl0.x, canvas.width), y: tl0.y };
+			const br = { x: mirrorX(br0.x, canvas.width), y: br0.y };
+			const left = Math.min(tl.x, br.x);
+			const right = Math.max(tl.x, br.x);
+			const top = Math.min(tl.y, br.y);
+			const bottom = Math.max(tl.y, br.y);
+			ctx.strokeStyle = 'magenta';
+			ctx.lineWidth = 3;
+			ctx.strokeRect(left, top, right - left, bottom - top);
+
+			// Draw ALL landmarks in two modes: unmapped-mirrored (yellow) and mirrored (green)
+			try {
+				const all = lm.positions;
+				for (let i = 0; i < all.length; i++) {
+					const p0 = mapLandmarkToCanvas(all[i], dims);
+					const pMir = { x: mirrorX(p0.x, canvas.width), y: p0.y };
+					drawSmallPoint(p0, '#ffd54a'); // yellow
+					drawSmallPoint(pMir, '#7eff7e'); // green
+				}
+			} catch (_) { }
+
+			// Console debug for first points
+			try {
+				console.log('SF dbg:', {
+					canvas: { w: canvas.width, h: canvas.height },
+					video: { w: dims.videoWidth, h: dims.videoHeight },
+					css: { w: dims.cssWidth, h: dims.cssHeight },
+					pts: {
+						leftBrowOuter: { raw: leftBrowOuter, mapped: a0, mirrored: a },
+						rightBrowOuter: { raw: rightBrowOuter, mapped: b0, mirrored: b },
+						lowerLipBottom: { raw: lowerLipBottom, mapped: c0, mirrored: c }
+					}
+				});
+			} catch (_) { }
+
+			let circle = computeCircumcircle(a, b, c);
+			const maxRadius = Math.hypot(canvas.width, canvas.height);
+			if (!circle || !isFinite(circle.radius) || circle.radius <= 0 || circle.radius > maxRadius) {
+				// Fallback: circle centered at brow midpoint with radius to lower lip
+				const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+				const radius = Math.hypot(center.x - c.x, center.y - c.y);
+				circle = { center, radius };
 			}
+
+			// Debug lines/points
+			ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+			ctx.lineWidth = 1.5;
+			ctx.beginPath();
+			ctx.moveTo(a.x, a.y);
+			ctx.lineTo(b.x, b.y);
+			ctx.lineTo(c.x, c.y);
+			ctx.closePath();
+			ctx.stroke();
+
+			drawCircle(circle.center, circle.radius, '#28e1ff');
+			drawPoint(a, '#00d1ff');
+			drawPoint(b, '#00d1ff');
+			drawPoint(c, '#ff3b3b');
+			drawPoint(circle.center, '#ffd000');
+			diameterEl.textContent = (circle.radius * 2).toFixed(1);
+
+			try { console.debug('SF circle:', circle); } catch (_) { }
 
 			animId = requestAnimationFrame(detectAndDraw);
 		}
@@ -380,14 +473,16 @@
 					.detectSingleFace(video, options)
 					.withFaceLandmarks();
 				if (detection) {
-					const resized = faceapi.resizeResults(detection, { width: dims.cssWidth, height: dims.cssHeight });
-					const lm = resized.landmarks;
+					const lm = detection.landmarks;
 					const leftBrowOuter = lm.getLeftEyeBrow()[0];
 					const rightBrowOuter = lm.getRightEyeBrow()[4];
 					const lowerLipBottom = lm.getMouth()[9];
-					const a = leftBrowOuter;
-					const b = rightBrowOuter;
-					const c = lowerLipBottom;
+					const a0 = mapLandmarkToCanvas(leftBrowOuter, dims);
+					const b0 = mapLandmarkToCanvas(rightBrowOuter, dims);
+					const c0 = mapLandmarkToCanvas(lowerLipBottom, dims);
+					const a = { x: mirrorX(a0.x, canvas.width), y: a0.y };
+					const b = { x: mirrorX(b0.x, canvas.width), y: b0.y };
+					const c = { x: mirrorX(c0.x, canvas.width), y: c0.y };
 					const circle = computeCircumcircle(a, b, c);
 					if (circle) values.push(circle.radius * 2);
 				}
