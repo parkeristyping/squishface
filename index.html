@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Squishface</title>
+	<style>
+		html,
+		body {
+			margin: 0;
+			padding: 0;
+			height: 100%;
+			background: #0b0d10;
+			color: #e8edf2;
+			font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Oxygen,
+				Ubuntu, Cantarell, 'Fira Sans', 'Droid Sans', 'Helvetica Neue', Arial,
+				sans-serif;
+		}
+
+		.app {
+			position: relative;
+			height: 100vh;
+			width: 100vw;
+			overflow: hidden;
+			display: grid;
+			grid-template-rows: auto 1fr auto;
+		}
+
+		header {
+			padding: 12px 16px;
+			background: #0f1318;
+			border-bottom: 1px solid #1c232b;
+			display: flex;
+			align-items: center;
+			gap: 12px;
+		}
+
+		header h1 {
+			margin: 0;
+			font-size: 18px;
+			font-weight: 600;
+			letter-spacing: 0.3px;
+		}
+
+		.stage {
+			position: relative;
+			display: grid;
+			place-items: center;
+			background: #0b0d10;
+		}
+
+		.video-wrap {
+			position: relative;
+			width: min(96vw, 960px);
+			aspect-ratio: 4 / 3;
+			background: #0d1117;
+			border: 1px solid #1c232b;
+			border-radius: 10px;
+			overflow: hidden;
+			box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+		}
+
+		video {
+			position: absolute;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+			object-fit: cover;
+			transform: scaleX(-1);
+			/* mirror for selfie */
+			background: #11161c;
+		}
+
+		canvas {
+			position: absolute;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+			pointer-events: none;
+		}
+
+		.hud {
+			position: absolute;
+			left: 12px;
+			bottom: 12px;
+			display: flex;
+			gap: 10px;
+			flex-wrap: wrap;
+			background: rgba(10, 14, 18, 0.7);
+			border: 1px solid #202833;
+			border-radius: 10px;
+			padding: 10px 12px;
+			backdrop-filter: blur(6px);
+		}
+
+		.hud .metric {
+			font-variant-numeric: tabular-nums;
+			padding: 6px 10px;
+			background: rgba(255, 255, 255, 0.04);
+			border: 1px solid #2a3542;
+			border-radius: 8px;
+		}
+
+		.controls {
+			padding: 12px 16px;
+			background: #0f1318;
+			border-top: 1px solid #1c232b;
+			display: flex;
+			gap: 8px;
+			flex-wrap: wrap;
+			align-items: center;
+		}
+
+		button {
+			appearance: none;
+			border: 1px solid #2a3542;
+			background: #111720;
+			color: #e8edf2;
+			padding: 8px 12px;
+			border-radius: 8px;
+			cursor: pointer;
+			font-size: 14px;
+		}
+
+		button:disabled {
+			opacity: 0.5;
+			cursor: not-allowed;
+		}
+
+		.msg {
+			margin-left: auto;
+			color: #a9b5c2;
+			font-size: 14px;
+		}
+
+		.chip {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 6px 10px;
+			border-radius: 999px;
+			border: 1px solid #2a3542;
+			background: #0d141c;
+			color: #cbd6e2;
+			font-size: 12px;
+		}
+
+		.legend {
+			position: absolute;
+			right: 12px;
+			top: 12px;
+			display: flex;
+			gap: 8px;
+		}
+
+		.dot {
+			width: 10px;
+			height: 10px;
+			border-radius: 50%;
+			display: inline-block;
+		}
+
+		.dot.brow {
+			background: #00d1ff;
+		}
+
+		.dot.lip {
+			background: #ff3b3b;
+		}
+
+		.dot.center {
+			background: #ffd000;
+		}
+	</style>
+</head>
+
+<body>
+	<div class="app">
+		<header>
+			<span class="chip">🫥 Squishface</span>
+			<h1>Face Squish Score</h1>
+			<div class="msg" id="status">Initializing…</div>
+		</header>
+		<div class="stage">
+			<div class="video-wrap">
+				<video id="video" playsinline autoplay muted></video>
+				<canvas id="overlay"></canvas>
+				<div class="legend">
+					<span class="chip"><span class="dot brow"></span> Eyebrow corners</span>
+					<span class="chip"><span class="dot lip"></span> Lower lip</span>
+					<span class="chip"><span class="dot center"></span> Circle center</span>
+				</div>
+				<div class="hud">
+					<div class="metric">Diameter: <strong id="diameter">—</strong> px</div>
+					<div class="metric">Baseline: <strong id="baseline">—</strong> px</div>
+					<div class="metric">Squished: <strong id="squished">—</strong> px</div>
+					<div class="metric">Score: <strong id="score">—</strong></div>
+				</div>
+			</div>
+		</div>
+		<div class="controls">
+			<button id="btnStart">Enable Camera</button>
+			<button id="btnBaseline" disabled>Capture Baseline</button>
+			<button id="btnSquish" disabled>Capture Squish</button>
+			<button id="btnReset" disabled>Reset</button>
+			<div class="msg" id="hint">1) Enable camera → 2) Capture baseline → 3) Squish + capture</div>
+		</div>
+	</div>
+
+	<!-- face-api.js from CDN -->
+	<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+	<script>
+		const video = document.getElementById('video');
+		const canvas = document.getElementById('overlay');
+		const ctx = canvas.getContext('2d');
+		const statusEl = document.getElementById('status');
+		const hintEl = document.getElementById('hint');
+		const diameterEl = document.getElementById('diameter');
+		const baselineEl = document.getElementById('baseline');
+		const squishedEl = document.getElementById('squished');
+		const scoreEl = document.getElementById('score');
+		const btnStart = document.getElementById('btnStart');
+		const btnBaseline = document.getElementById('btnBaseline');
+		const btnSquish = document.getElementById('btnSquish');
+		const btnReset = document.getElementById('btnReset');
+
+		const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+
+		let stream = null;
+		let animId = null;
+		let baselineDiameter = null;
+		let squishedDiameter = null;
+
+		function setStatus(text) {
+			statusEl.textContent = text;
+		}
+
+		function setHint(text) {
+			hintEl.textContent = text;
+		}
+
+		function resizeCanvasToVideo() {
+			const rect = video.getBoundingClientRect();
+			const width = video.videoWidth || rect.width;
+			const height = video.videoHeight || rect.height;
+			const ratio = rect.width / (rect.height || 1);
+			// Maintain the element's aspect ratio; canvas matches element size in CSS pixels
+			canvas.width = rect.width;
+			canvas.height = rect.height;
+			return { cssWidth: rect.width, cssHeight: rect.height, videoWidth: width, videoHeight: height, ratio };
+		}
+
+		async function enableCamera() {
+			try {
+				setStatus('Requesting camera…');
+				stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+				video.srcObject = stream;
+				await new Promise(res => (video.onloadedmetadata = () => res()));
+				video.play();
+				resizeCanvasToVideo();
+				setStatus('Camera enabled');
+				btnBaseline.disabled = false;
+				btnReset.disabled = false;
+				setHint('Align your face. Then click “Capture Baseline”.');
+			} catch (err) {
+				setStatus('Camera error: ' + (err && err.message ? err.message : err));
+				setHint('Grant camera permission and reload.');
+			}
+		}
+
+		async function loadModels() {
+			setStatus('Loading models…');
+			await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+			await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+			setStatus('Models ready');
+		}
+
+		function mirrorX(x, width) {
+			// Canvas overlays mirrored video; we draw in mirrored space already
+			return x;
+		}
+
+		function drawPoint(p, color) {
+			ctx.beginPath();
+			ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+			ctx.fillStyle = color;
+			ctx.fill();
+		}
+
+		function drawCircle(center, radius, color) {
+			ctx.beginPath();
+			ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+			ctx.strokeStyle = color;
+			ctx.lineWidth = 2;
+			ctx.stroke();
+		}
+
+		function computeCircumcircle(a, b, c) {
+			const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+			if (Math.abs(d) < 1e-6) return null; // Collinear or nearly so
+			const a2 = a.x * a.x + a.y * a.y;
+			const b2 = b.x * b.x + b.y * b.y;
+			const c2 = c.x * c.x + c.y * c.y;
+			const ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+			const uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+			const r = Math.hypot(ux - a.x, uy - a.y);
+			return { center: { x: ux, y: uy }, radius: r };
+		}
+
+		function mapLandmarkToCanvas(point, dims) {
+			// face-api landmarks are already in image pixel space corresponding to input; we scale to canvas size
+			// We'll map by proportional scaling between video element rendered size and its intrinsic video size
+			const { videoWidth, videoHeight, cssWidth, cssHeight } = dims;
+			const sx = cssWidth / videoWidth;
+			const sy = cssHeight / videoHeight;
+			return { x: point.x * sx, y: point.y * sy };
+		}
+
+		async function detectAndDraw() {
+			const dims = resizeCanvasToVideo();
+			ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+			if (!video.videoWidth || !video.videoHeight) {
+				animId = requestAnimationFrame(detectAndDraw);
+				return;
+			}
+
+			const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 256, scoreThreshold: 0.5 });
+			const result = await faceapi
+				.detectSingleFace(video, options)
+				.withFaceLandmarks();
+
+			if (!result) {
+				diameterEl.textContent = '—';
+				setStatus('No face detected');
+				animId = requestAnimationFrame(detectAndDraw);
+				return;
+			}
+
+			setStatus('Face detected');
+			const lm = result.landmarks;
+			const leftBrowOuter = lm.getLeftEyeBrow()[0]; // 17
+			const rightBrowOuter = lm.getRightEyeBrow()[4]; // 26
+			const mouth = lm.getMouth(); // 20 points; index 9 corresponds to landmark 57 (outer bottom center)
+			const lowerLipBottom = mouth[9];
+
+			const a = mapLandmarkToCanvas(leftBrowOuter, dims);
+			const b = mapLandmarkToCanvas(rightBrowOuter, dims);
+			const c = mapLandmarkToCanvas(lowerLipBottom, dims);
+
+			const circle = computeCircumcircle(a, b, c);
+			if (circle) {
+				drawCircle(circle.center, circle.radius, '#28e1ff');
+				drawPoint(a, '#00d1ff');
+				drawPoint(b, '#00d1ff');
+				drawPoint(c, '#ff3b3b');
+				drawPoint(circle.center, '#ffd000');
+				diameterEl.textContent = (circle.radius * 2).toFixed(1);
+			} else {
+				diameterEl.textContent = '—';
+			}
+
+			animId = requestAnimationFrame(detectAndDraw);
+		}
+
+		async function sampleDiameter(samples = 15, timeoutMs = 1200) {
+			const start = performance.now();
+			const values = [];
+			while (values.length < samples && performance.now() - start < timeoutMs) {
+				const dims = resizeCanvasToVideo();
+				const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 256, scoreThreshold: 0.5 });
+				const result = await faceapi
+					.detectSingleFace(video, options)
+					.withFaceLandmarks();
+				if (result) {
+					const lm = result.landmarks;
+					const leftBrowOuter = lm.getLeftEyeBrow()[0];
+					const rightBrowOuter = lm.getRightEyeBrow()[4];
+					const lowerLipBottom = lm.getMouth()[9];
+					const a = mapLandmarkToCanvas(leftBrowOuter, dims);
+					const b = mapLandmarkToCanvas(rightBrowOuter, dims);
+					const c = mapLandmarkToCanvas(lowerLipBottom, dims);
+					const circle = computeCircumcircle(a, b, c);
+					if (circle) values.push(circle.radius * 2);
+				}
+			}
+			if (!values.length) return null;
+			// Robust average: trim extremes
+			values.sort((x, y) => x - y);
+			const trim = Math.max(0, Math.floor(values.length * 0.1));
+			const trimmed = values.slice(trim, values.length - trim);
+			const avg = trimmed.reduce((s, v) => s + v, 0) / trimmed.length;
+			return avg;
+		}
+
+		function resetAll() {
+			baselineDiameter = null;
+			squishedDiameter = null;
+			baselineEl.textContent = '—';
+			squishedEl.textContent = '—';
+			scoreEl.textContent = '—';
+			diameterEl.textContent = '—';
+			btnBaseline.disabled = !stream;
+			btnSquish.disabled = true;
+			btnReset.disabled = !stream;
+			setHint('Align your face. Then click “Capture Baseline”.');
+		}
+
+		// Controls
+		btnStart.addEventListener('click', async () => {
+			btnStart.disabled = true;
+			await enableCamera();
+			if (!animId) animId = requestAnimationFrame(detectAndDraw);
+		});
+
+		btnBaseline.addEventListener('click', async () => {
+			setStatus('Capturing baseline…');
+			btnBaseline.disabled = true;
+			const value = await sampleDiameter(18, 1500);
+			if (value == null) {
+				setStatus('Baseline capture failed — no face');
+				btnBaseline.disabled = false;
+				return;
+			}
+			baselineDiameter = value;
+			baselineEl.textContent = value.toFixed(1);
+			setStatus('Baseline captured');
+			setHint('Now squish your face, then click “Capture Squish”.');
+			btnSquish.disabled = false;
+		});
+
+		btnSquish.addEventListener('click', async () => {
+			if (baselineDiameter == null) return;
+			setStatus('Capturing squished…');
+			btnSquish.disabled = true;
+			const value = await sampleDiameter(18, 1500);
+			if (value == null) {
+				setStatus('Squish capture failed — no face');
+				btnSquish.disabled = false;
+				return;
+			}
+			squishedDiameter = value;
+			squishedEl.textContent = value.toFixed(1);
+			const ratio = value / baselineDiameter;
+			scoreEl.textContent = ratio.toFixed(3);
+			setStatus('Done');
+			setHint('Reset to try again.');
+		});
+
+		btnReset.addEventListener('click', () => {
+			resetAll();
+		});
+
+		// Boot
+		(async function init() {
+			try {
+				await loadModels();
+				setStatus('Click “Enable Camera” to begin');
+			} catch (e) {
+				setStatus('Failed to load models');
+				console.error(e);
+			}
+		})();
+	</script>
+</body>
+
+</html>
